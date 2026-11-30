@@ -1,0 +1,59 @@
+{
+  "name": "pagecap",
+  "version": "0.1.0",
+  "description": "Keep MCP tool results under a token budget. Cuts at whole items and hands the model a cursor for the next page. Zero dependencies.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "llm",
+    "tool-results",
+    "token-budget",
+    "pagination",
+    "truncate",
+    "context-window",
+    "cursor"
+  ],
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "zod": "^4.0.0"
+  },
+  "author": "Skrulling (https://github.com/skrulling)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skrulling/pagecap.git"
+  },
+  "homepage": "https://github.com/skrulling/pagecap#readme",
+  "bugs": {
+    "url": "https://github.com/skrulling/pagecap/issues"
+  }
+}
