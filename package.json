@@ -1,6 +1,6 @@
 {
   "name": "pagecap",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Keep MCP tool results under the client's token limit. Cuts at whole items and gives the model a cursor for the rest. Zero dependencies.",
   "license": "MIT",
   "type": "module",
