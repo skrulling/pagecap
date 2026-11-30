@@ -73,64 +73,154 @@ function withPath(root: unknown, path: string[], value: unknown): unknown {
   return { ...parent, [head]: withPath(parent[head], rest, value) };
 }
 
-/** Finds the array to paginate: the given path, else the largest one near the root. */
-function locateArray(root: unknown, itemsPath: string | undefined): string[] | undefined {
+type Bulk = { path: string[]; kind: 'array' | 'string' };
+
+function bulkKind(value: unknown): Bulk['kind'] | undefined {
+  if (Array.isArray(value)) return value.length > 0 ? 'array' : undefined;
+  return typeof value === 'string' && value.length > 0 ? 'string' : undefined;
+}
+
+/**
+ * Finds the part of a JSON value that holds most of its size: the given path,
+ * else the largest array or string at the root or up to two levels down.
+ */
+function locateBulk(root: unknown, itemsPath: string | undefined, arraysOnly = false): Bulk | undefined {
+  const accept = (path: string[], value: unknown): Bulk | undefined => {
+    const kind = bulkKind(value);
+    return kind && !(arraysOnly && kind === 'string') ? { path, kind } : undefined;
+  };
   if (itemsPath !== undefined) {
     const path = itemsPath === '' ? [] : itemsPath.split('.');
-    const found = getPath(root, path);
-    return Array.isArray(found) && found.length > 0 ? path : undefined;
+    return accept(path, getPath(root, path));
   }
-  if (Array.isArray(root)) return root.length > 0 ? [] : undefined;
-  if (!isRecord(root)) return undefined;
+  const atRoot = accept([], root);
+  if (atRoot || !isRecord(root)) return atRoot;
 
-  const candidates: Array<{ path: string[]; value: unknown[] }> = [];
+  const candidates: Array<{ path: string[]; value: unknown }> = [];
   for (const [key, value] of Object.entries(root)) {
-    if (Array.isArray(value)) {
+    if (isRecord(value)) {
+      for (const [inner, nested] of Object.entries(value)) candidates.push({ path: [key, inner], value: nested });
+    } else {
       candidates.push({ path: [key], value });
-    } else if (isRecord(value)) {
-      for (const [inner, nested] of Object.entries(value)) {
-        if (Array.isArray(nested)) candidates.push({ path: [key, inner], value: nested });
-      }
     }
   }
-  let best: string[] | undefined;
+  let best: Bulk | undefined;
   let bestSize = 0;
   for (const candidate of candidates) {
-    if (candidate.value.length === 0) continue;
-    const size = JSON.stringify(candidate.value).length;
+    const found = accept(candidate.path, candidate.value);
+    if (!found) continue;
+    const size =
+      found.kind === 'string' ? (candidate.value as string).length : JSON.stringify(candidate.value).length;
     if (size > bestSize) {
-      best = candidate.path;
+      best = found;
       bestSize = size;
     }
   }
   return best;
 }
 
-function jsonPlan(
-  root: unknown,
-  path: string[],
-  pretty: boolean,
-  structured: boolean,
-  others: ContentBlock[],
-): Plan {
-  const all = getPath(root, path) as unknown[];
-  const indent = pretty ? 2 : undefined;
-  const slice = (from: number, to: number) => withPath(root, path, all.slice(from, to));
-  const lead = (first: boolean) => (first ? others : []);
+/** A long string divided into entries: items if it holds a JSON array, else lines. */
+interface TextCore {
+  mode: Mode;
+  unit: 'items' | 'lines';
+  count: number;
+  pageText(from: number, to: number): string;
+  raw(index: number): string;
+}
+
+function textCore(value: string): TextCore {
+  const parsed = tryParse(value);
+  const bulk = parsed === undefined ? undefined : locateBulk(parsed, undefined, true);
+  if (bulk) {
+    const all = getPath(parsed, bulk.path) as unknown[];
+    const indent = value.includes('\n') ? 2 : undefined;
+    return {
+      mode: 'j',
+      unit: 'items',
+      count: all.length,
+      pageText: (from, to) => JSON.stringify(withPath(parsed, bulk.path, all.slice(from, to)), null, indent),
+      raw: (index) => JSON.stringify(all[index], null, indent) ?? 'null',
+    };
+  }
+  const lines = value.split('\n');
   return {
-    mode: 'j',
-    unit: 'items',
-    count: all.length,
-    render(from, to, first) {
-      const value = slice(from, to);
-      const content = [...lead(first), text(JSON.stringify(value, null, indent))];
-      return structured ? { content, structuredContent: value } : { content };
-    },
-    raw: (index) => JSON.stringify(all[index], null, indent) ?? 'null',
-    renderRaw(chunk, first) {
-      const content = [...lead(first), text(chunk)];
-      return structured ? { content, structuredContent: slice(0, 0) } : { content };
-    },
+    mode: 'l',
+    unit: 'lines',
+    count: lines.length,
+    pageText: (from, to) => lines.slice(from, to).join('\n'),
+    raw: (index) => lines[index]!,
+  };
+}
+
+/** One page of a JSON value. `body` is set when the text cannot be the value's JSON. */
+interface ValuePage {
+  value: unknown;
+  body?: string;
+}
+
+/** A JSON value divided into entries along its bulk. */
+interface ValueCore {
+  mode: Mode;
+  unit: 'items' | 'lines';
+  count: number;
+  bulk: Bulk;
+  page(from: number, to: number): ValuePage;
+  raw(index: number): string;
+  rawPage(chunk: string): ValuePage;
+}
+
+function valueCore(root: unknown, itemsPath: string | undefined, indent: number | undefined): ValueCore | undefined {
+  const bulk = locateBulk(root, itemsPath);
+  if (!bulk) return undefined;
+  if (bulk.kind === 'array') {
+    const all = getPath(root, bulk.path) as unknown[];
+    return {
+      mode: 'j',
+      unit: 'items',
+      count: all.length,
+      bulk,
+      page: (from, to) => ({ value: withPath(root, bulk.path, all.slice(from, to)) }),
+      raw: (index) => JSON.stringify(all[index], null, indent) ?? 'null',
+      rawPage: (chunk) => ({ value: withPath(root, bulk.path, []), body: chunk }),
+    };
+  }
+  const inner = textCore(getPath(root, bulk.path) as string);
+  return {
+    mode: inner.mode,
+    unit: inner.unit,
+    count: inner.count,
+    bulk,
+    page: (from, to) => ({ value: withPath(root, bulk.path, inner.pageText(from, to)) }),
+    raw: inner.raw,
+    rawPage: (chunk) => ({ value: withPath(root, bulk.path, chunk) }),
+  };
+}
+
+/**
+ * Turns a divided JSON value into pages of a tool result. With `structured`
+ * the value is the result's structuredContent; otherwise it is the JSON held
+ * in the result's text block.
+ */
+function valuePlan(
+  core: ValueCore,
+  indent: number | undefined,
+  others: ContentBlock[],
+  structured: boolean,
+  mirrored: boolean,
+): Plan {
+  const show = (page: ValuePage, first: boolean): Rendered => {
+    // A server that sets structuredContent to { content: text } wants the text itself, not JSON.
+    const body = mirrored ? (getPath(page.value, core.bulk.path) as string) : page.body;
+    const content = [...(first ? others : []), text(body ?? JSON.stringify(page.value, null, indent))];
+    return structured ? { content, structuredContent: page.value } : { content };
+  };
+  return {
+    mode: core.mode,
+    unit: core.unit,
+    count: core.count,
+    render: (from, to, first) => show(core.page(from, to), first),
+    raw: core.raw,
+    renderRaw: (chunk, first) => show(core.rawPage(chunk), first),
   };
 }
 
@@ -175,23 +265,27 @@ function buildPlan(result: ToolResult, content: ContentBlock[], o: Resolved): Pl
   const others = content.filter((block) => !isText(block));
   const structured = result.structuredContent;
   const hasStructured = structured !== undefined && structured !== null;
-  const pretty = texts.some((block) => block.text.includes('\n'));
+  const indent = texts.some((block) => block.text.includes('\n')) ? 2 : undefined;
 
-  // Paginating an array only helps if what surrounds it leaves room for items.
+  // Dividing a value only helps if what surrounds its bulk leaves room for entries.
   const worthIt = (plan: Plan) =>
     measure(plan.render(0, 0, true).content, o.countTokens) <= o.maxTokens * 0.75;
 
   if (hasStructured) {
-    const path = locateArray(structured, o.itemsPath);
-    if (path) {
-      const plan = jsonPlan(structured, path, pretty, true, others);
+    const core = valueCore(structured, o.itemsPath, indent);
+    if (core) {
+      const mirrored =
+        core.bulk.kind === 'string' &&
+        texts.length === 1 &&
+        texts[0]!.text === getPath(structured, core.bulk.path);
+      const plan = valuePlan(core, mirrored ? undefined : indent, others, true, mirrored);
       if (worthIt(plan)) return plan;
     }
   } else if (texts.length === 1) {
     const parsed = tryParse(texts[0]!.text);
-    const path = parsed === undefined ? undefined : locateArray(parsed, o.itemsPath);
-    if (path) {
-      const plan = jsonPlan(parsed, path, pretty, false, others);
+    const core = parsed === undefined ? undefined : valueCore(parsed, o.itemsPath, indent);
+    if (core) {
+      const plan = valuePlan(core, indent, others, false, false);
       if (worthIt(plan)) return plan;
     }
   }

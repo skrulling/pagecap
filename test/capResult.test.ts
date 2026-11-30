@@ -26,10 +26,16 @@ const rows = (n: number) =>
   Array.from({ length: n }, (_, id) => ({ id, name: `run-${id}`, status: 'completed', notes: 'x'.repeat(80) }));
 
 describe('estimateTokens', () => {
-  it('counts four ASCII characters per token', () => {
+  it('returns 0 for nothing', () => {
     expect(estimateTokens('')).toBe(0);
-    expect(estimateTokens('abcd')).toBe(1);
-    expect(estimateTokens('abcde')).toBe(2);
+  });
+
+  it('counts ids and numbers as far denser than words', () => {
+    const words = estimateTokens('the quick brown fox jumps over the lazy dog');
+    const hash = estimateTokens('2fd4e1c67a2d28fced849ee1bb76e7391b93eb12abc');
+    const digits = estimateTokens('1234567890123456789012345678901234567890123');
+    expect(hash).toBeGreaterThan(words * 2);
+    expect(digits).toBeGreaterThan(words * 2);
   });
 
   it('counts each non-ASCII unit as a token', () => {
@@ -104,7 +110,9 @@ describe('capResult', () => {
     const larger = rows(120);
     const smaller = rows(80);
     const result = textResult(JSON.stringify({ larger, smaller }));
-    const page = capResult(result, { maxTokens: 6000, itemsPath: 'smaller' });
+    // Big enough to hold `larger` whole, too small for both.
+    const maxTokens = Math.round(estimateTokens(JSON.stringify(larger)) * 1.5);
+    const page = capResult(result, { maxTokens, itemsPath: 'smaller' });
 
     const body = JSON.parse(texts(page)[0]!) as { larger: unknown[]; smaller: unknown[] };
     expect(body.larger).toHaveLength(120);
@@ -253,11 +261,65 @@ describe('capResult', () => {
     expect(texts(page).at(-1)).toContain('page_token="');
   });
 
-  it('falls back to lines when the array is not the bulk of the result', () => {
-    const result = textResult(JSON.stringify({ log: 'q'.repeat(30_000), ids: [1, 2, 3] }));
-    const page = capResult(result, { maxTokens: 2000 });
-    expect(pageOf(page)!.unit).toBe('characters');
-    expect(tokens(page)).toBeLessThanOrEqual(2000);
+  it('pages a long string inside a JSON object and keeps the JSON valid', () => {
+    const stdout = Array.from({ length: 4000 }, (_, i) => `step ${i} ok`).join('\n');
+    const pages = walk(textResult(JSON.stringify({ exitCode: 0, stdout })), { maxTokens: 2000 });
+
+    expect(pageOf(pages[0]!)).toMatchObject({ unit: 'lines', total: 4000 });
+    const bodies = pages.map((page) => JSON.parse(texts(page)[0]!) as { exitCode: number; stdout: string });
+    for (const body of bodies) expect(body.exitCode).toBe(0);
+    expect(bodies.map((body) => body.stdout).join('\n')).toBe(stdout);
+    for (const page of pages) expect(tokens(page)).toBeLessThanOrEqual(2000);
+  });
+
+  it('splits a string with no line breaks inside a JSON object', () => {
+    const blob = 'q'.repeat(30_000);
+    const pages = walk(textResult(JSON.stringify({ blob, ids: [1, 2, 3] })), { maxTokens: 2000 });
+
+    expect(pageOf(pages[0]!)!.unit).toBe('characters');
+    const bodies = pages.map((page) => JSON.parse(texts(page)[0]!) as { blob: string; ids: number[] });
+    expect(bodies.map((body) => body.blob).join('')).toBe(blob);
+    expect(bodies[0]!.ids).toEqual([1, 2, 3]);
+  });
+
+  it('pages structuredContent that mirrors the text as one string', () => {
+    // The shape the reference filesystem server returns.
+    const listing = Array.from({ length: 5000 }, (_, i) => `/srv/app/src/module-${i}/index.ts`).join('\n');
+    const result: ToolResult = {
+      content: [{ type: 'text', text: listing }],
+      structuredContent: { content: listing },
+    };
+    const pages = walk(result, { maxTokens: 2000 });
+
+    expect(pages.length).toBeGreaterThan(5);
+    for (const page of pages) {
+      const structured = page.structuredContent as { content: string };
+      expect(Object.keys(structured)).toEqual(['content']);
+      expect(texts(page)[0]).toBe(structured.content);
+      expect(tokens(page)).toBeLessThanOrEqual(2000);
+    }
+    expect(pages.map((page) => (page.structuredContent as { content: string }).content).join('\n')).toBe(listing);
+  });
+
+  it('pages a JSON array held as a string in structuredContent', () => {
+    const tree = Array.from({ length: 800 }, (_, i) => ({ name: `file-${i}.ts`, type: 'file' }));
+    const serialised = JSON.stringify(tree, null, 2);
+    const result: ToolResult = {
+      content: [{ type: 'text', text: serialised }],
+      structuredContent: { content: serialised },
+    };
+    const pages = walk(result, { maxTokens: 2000 });
+
+    expect(pageOf(pages[0]!)).toMatchObject({ unit: 'items', total: 800 });
+    const parts = pages.map((page) => JSON.parse((page.structuredContent as { content: string }).content) as unknown[]);
+    expect(parts.flat()).toEqual(tree);
+    for (const page of pages) expect(texts(page)[0]).toBe((page.structuredContent as { content: string }).content);
+  });
+
+  it('pages structuredContent that is itself a long string', () => {
+    const log = Array.from({ length: 4000 }, (_, i) => `event ${i}`).join('\n');
+    const pages = walk({ content: [{ type: 'text', text: log }], structuredContent: log }, { maxTokens: 2000 });
+    expect(pages.map((page) => page.structuredContent as string).join('\n')).toBe(log);
   });
 
   it('leaves existing _meta in place and does not mutate the input', () => {

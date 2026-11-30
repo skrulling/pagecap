@@ -62,9 +62,9 @@ export interface CapOptions {
    */
   cursorParam?: string;
   /**
-   * Dot path to the array to paginate inside a JSON result, e.g. "data.items".
-   * Use "" for a root array. By default pagecap picks the largest array at the
-   * root or up to two levels deep.
+   * Dot path to the array or long string to paginate inside a JSON result,
+   * e.g. "data.items". Use "" for the root. By default pagecap picks the
+   * largest array or string at the root or up to two levels deep.
    */
   itemsPath?: string;
   /**

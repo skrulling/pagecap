@@ -1,7 +1,7 @@
 {
   "name": "pagecap",
   "version": "0.1.0",
-  "description": "Keep MCP tool results under a token budget. Cuts at whole items and hands the model a cursor for the next page. Zero dependencies.",
+  "description": "Keep MCP tool results under the client's token limit. Cuts at whole items and gives the model a cursor for the rest. Zero dependencies.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -24,25 +24,34 @@
     "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "bench": "npm run build && node bench/filesystem.mjs"
   },
   "keywords": [
     "mcp",
+    "mcp-server",
+    "modelcontextprotocol",
     "model-context-protocol",
+    "tool-results",
+    "tool-output",
+    "token-limit",
+    "token-budget",
+    "context-window",
+    "pagination",
+    "cursor",
+    "truncate",
     "ai-agents",
     "llm",
-    "tool-results",
-    "token-budget",
-    "pagination",
-    "truncate",
-    "context-window",
-    "cursor"
+    "claude-code",
+    "fastmcp"
   ],
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@modelcontextprotocol/server": "^2.4.0",
     "@types/node": "^22.0.0",
+    "fastmcp": "^4.30.2",
+    "gpt-tokenizer": "^4.1.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "zod": "^4.0.0"
