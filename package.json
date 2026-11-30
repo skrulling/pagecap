@@ -47,7 +47,7 @@
     "vitest": "^5.1.2",
     "zod": "^4.0.0"
   },
-  "author": "Skrulling (https://github.com/skrulling)",
+  "author": "Mikkel Espolin Birkeland (https://github.com/skrulling)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/skrulling/pagecap.git"
